@@ -10,7 +10,7 @@
  *    API_SECRET (opsional) di Environment Variables Vercel.
  */
 
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   // Header CORS aman
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
