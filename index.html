@@ -31,7 +31,7 @@
     ::selection { background:var(--g2); color:#10121f; }
     ::-webkit-scrollbar { width:8px; } ::-webkit-scrollbar-thumb { background:var(--surface-2); border-radius:8px; }
 
-    /* ================= LATAR AURORA (hanya radial-gradient + transform -> ringan, tanpa filter blur) ================= */
+    /* ================= LATAR AURORA ================= */
     .aura { position:fixed; inset:0; z-index:0; pointer-events:none; overflow:hidden; }
     .aura i { position:absolute; width:70vmax; height:70vmax; border-radius:50%; opacity:.17; will-change:transform; transition:background 1s var(--ease); }
     .aura .a1 { background:radial-gradient(circle, var(--g1) 0%, transparent 62%); top:-35vmax; left:-25vmax; animation:drift1 26s ease-in-out infinite alternate; }
@@ -195,10 +195,10 @@
     .search .input { padding-left:40px; }
 
     /* Toast & modal */
-    #toasts { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; gap:8px; width:min(92vw,380px); pointer-events:none; }
+    #toasts { position:fixed; left:50%; bottom:calc(20px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:100; display:flex; flex-direction:column; gap:8px; width:min(92vw,420px); pointer-events:none; }
     .toast { display:flex; align-items:center; gap:10px; padding:12px 15px; border-radius:14px; background:#22263c; border:1px solid var(--line-2); box-shadow:0 18px 40px -18px rgba(0,0,0,.7);
       font-size:13px; font-weight:600; animation:toastIn .45s var(--ease) both; }
-    .toast i { font-size:18px; }
+    .toast i { font-size:18px; flex-shrink:0; }
     .toast.out { animation:toastOut .3s ease forwards; }
     @keyframes toastIn { from { opacity:0; transform:translateY(14px) scale(.96); } }
     @keyframes toastOut { to { opacity:0; transform:translateY(8px); } }
@@ -346,6 +346,7 @@
    =================================================================== */
 var API_ENDPOINT = '/api/proxy';
 var HAS_GAS = (typeof google !== 'undefined' && google.script && google.script.run);
+var IS_SANDBOX = (window.location.protocol === 'file:' || window.location.href.indexOf('about:') === 0);
 
 var THEMES = {
   aurora:  { name:'Aurora',  c:['#7dd3c0','#8b9cf7','#c89bf0'] },
@@ -366,7 +367,7 @@ var DEMO = {
   success: true,
   konten: {
     nama: 'Zettbos Official',
-    bio: 'Mode pratinjau — deploy ke Vercel dan hubungkan GAS_WEBAPP_URL agar tersambung ke Google Sheets.',
+    bio: 'Mode pratinjau lokal — sambungkan /api/proxy & GAS_WEBAPP_URL untuk memuat data Google Sheets.',
     foto: '',
     tema: 'aurora'
   },
@@ -429,7 +430,25 @@ function isImg(v) {
 }
 
 /**
- * Memanggil backend via Vercel Proxy (/api/proxy) dengan fallback aman.
+ * Mengurai respons HTTP dari /api/proxy dan memberi pesan error yang jelas.
+ */
+async function parseProxyResponse(res) {
+  var text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    if (res.status === 404) {
+      throw new Error('File api/proxy.js tidak ditemukan di Vercel (404). Pastikan folder bernama "api" dan file di dalamnya "proxy.js".');
+    }
+    if (res.status >= 500) {
+      throw new Error('Server Vercel error (' + res.status + '). Cek isi file api/proxy.js di GitHub, pastikan tidak ada tanda ``` di baris atas/bawah.');
+    }
+    throw new Error('Respons proxy bukan JSON valid (HTTP ' + res.status + ').');
+  }
+}
+
+/**
+ * Memanggil backend via Vercel Proxy (/api/proxy).
  */
 async function callApi(action, args) {
   if (HAS_GAS) {
@@ -451,6 +470,10 @@ async function callApi(action, args) {
     });
   }
 
+  if (IS_SANDBOX) {
+    throw new Error('Mode pratinjau lokal: buka lewat domain Vercel untuk terhubung ke Google Sheets.');
+  }
+
   var res;
   try {
     res = await fetch(API_ENDPOINT, {
@@ -459,23 +482,17 @@ async function callApi(action, args) {
       body: JSON.stringify({ action: action, args: args || [] })
     });
   } catch (netErr) {
-    throw new Error('Tidak dapat terhubung ke server API. Pastikan aplikasi sudah di-deploy di Vercel.');
+    throw new Error('Koneksi ke /api/proxy gagal. Periksa jaringan internet Anda.');
   }
 
-  var text = await res.text();
-  var data;
-  try {
-    data = JSON.parse(text);
-  } catch (parseErr) {
-    throw new Error('Mode pratinjau: fitur admin aktif setelah deploy ke Vercel dan mengatur GAS_WEBAPP_URL.');
-  }
+  var data = await parseProxyResponse(res);
 
-  if (!res.ok || (data && data.success === false)) {
-    if (data && data.error === 'SESI_HABIS') {
+  if (data && data.success === false) {
+    if (data.error === 'SESI_HABIS') {
       sessionExpired();
       throw new Error('Sesi berakhir, silakan masuk lagi.');
     }
-    throw new Error((data && data.error) ? data.error : 'Terjadi kesalahan pada server.');
+    throw new Error(data.error || 'Terjadi kesalahan pada server.');
   }
 
   return data;
@@ -506,7 +523,7 @@ function toast(msg, type) {
   setTimeout(function() {
     el.classList.add('out');
     setTimeout(function() { el.remove(); }, 300);
-  }, 3200);
+  }, 4500);
 }
 
 function confirmBox(title, msg, okText) {
@@ -617,7 +634,6 @@ function renderPublic() {
   box.innerHTML = html;
 }
 
-/* Efek ripple pada kartu link */
 $('#links').addEventListener('pointerdown', function(e) {
   var a = e.target.closest('.link');
   if (!a) return;
@@ -630,7 +646,6 @@ $('#links').addEventListener('pointerdown', function(e) {
   setTimeout(function() { s.remove(); }, 650);
 });
 
-/* Catat klik secara asynchronous tanpa menghambat navigasi */
 $('#links').addEventListener('click', function(e) {
   var a = e.target.closest('.link');
   if (!a) return;
@@ -1099,14 +1114,21 @@ $('#btn-logout').addEventListener('click', async function() {
   $('#year').textContent = new Date().getFullYear();
   S.token = load('ms_token');
 
+  if (IS_SANDBOX && !HAS_GAS) {
+    S.previewMode = true;
+    S.konten = DEMO.konten;
+    S.links = DEMO.links;
+    renderPublic();
+    return;
+  }
+
   try {
     var boot = null;
     if (HAS_GAS) {
       boot = await gs('getMicrositeData');
     } else {
       var res = await fetch(API_ENDPOINT, { method: 'GET' });
-      var text = await res.text();
-      boot = JSON.parse(text);
+      boot = await parseProxyResponse(res);
     }
 
     if (boot && boot.success) {
@@ -1121,10 +1143,10 @@ $('#btn-logout').addEventListener('click', async function() {
       toast(boot.error, 'err');
     }
   } catch (err) {
-    /* Fallback otomatis ke mode pratinjau saat dibuka di Canvas / lokal tanpa Vercel */
-    S.previewMode = true;
+    toast(err.message, 'err');
   }
 
+  S.previewMode = true;
   S.konten = DEMO.konten;
   S.links = DEMO.links;
   renderPublic();
